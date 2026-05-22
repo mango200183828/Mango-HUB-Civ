@@ -1,0 +1,1600 @@
+-- ╔══════════════════════════════════════════════════════════════╗
+-- ║              🥭 MOON CIV SCRIPT — v3.0.0                    ║
+-- ║              Tabs: Xray | Beta | Combat                     ║
+-- ║              Theme: Orange & Yellow — Smooth Premium        ║
+-- ║              Optimized + Sounds + Trajectory Lock           ║
+-- ╚══════════════════════════════════════════════════════════════╝
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Teams            = game:GetService("Teams")
+local SoundService     = game:GetService("SoundService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+
+-- ══════════════════════════════
+--  SOUND SYSTEM
+-- ══════════════════════════════
+
+local SOUND_TOGGLE = "rbxassetid://104184340183231"
+local SOUND_CLICK  = "rbxassetid://127540863015179"
+
+local function playSound(soundId)
+    local s = Instance.new("Sound")
+    s.SoundId = soundId
+    s.Volume  = 0.5
+    s.PlayOnRemove = false
+    s.Parent = SoundService
+    s:Play()
+    task.delay(2, function()
+        s:Destroy()
+    end)
+end
+
+local function playClick()
+    playSound(SOUND_CLICK)
+end
+
+local function playToggle()
+    playSound(SOUND_TOGGLE)
+end
+
+-- ══════════════════════════════
+--  THEME COLORS
+-- ══════════════════════════════
+
+local THEME = {
+    bg_dark       = Color3.fromRGB(12, 10, 8),
+    bg_main       = Color3.fromRGB(18, 15, 12),
+    bg_card       = Color3.fromRGB(24, 20, 16),
+    bg_card_hover = Color3.fromRGB(32, 27, 20),
+    bg_topbar     = Color3.fromRGB(20, 16, 10),
+    bg_tabbar     = Color3.fromRGB(14, 12, 8),
+    bg_tab_active = Color3.fromRGB(36, 28, 12),
+
+    accent_orange  = Color3.fromRGB(255, 140, 30),
+    accent_yellow  = Color3.fromRGB(255, 210, 50),
+    accent_gold    = Color3.fromRGB(255, 180, 20),
+    accent_amber   = Color3.fromRGB(240, 160, 40),
+    accent_deep    = Color3.fromRGB(200, 100, 10),
+
+    text_primary   = Color3.fromRGB(255, 245, 225),
+    text_secondary = Color3.fromRGB(180, 155, 110),
+    text_muted     = Color3.fromRGB(110, 90, 60),
+    text_active    = Color3.fromRGB(255, 220, 100),
+
+    stroke_default = Color3.fromRGB(50, 40, 25),
+    stroke_active  = Color3.fromRGB(200, 130, 30),
+    stroke_glow    = Color3.fromRGB(255, 160, 40),
+
+    toggle_off_bg  = Color3.fromRGB(35, 28, 18),
+    toggle_off_knob= Color3.fromRGB(100, 80, 50),
+    toggle_on_bg   = Color3.fromRGB(200, 110, 10),
+    toggle_on_knob = Color3.fromRGB(255, 220, 80),
+
+    danger         = Color3.fromRGB(220, 70, 50),
+    success        = Color3.fromRGB(80, 200, 100),
+
+    nearby_green   = Color3.fromRGB(80, 220, 100),
+    mid_yellow     = Color3.fromRGB(255, 210, 50),
+    far_red        = Color3.fromRGB(240, 80, 60),
+
+    combat_red     = Color3.fromRGB(255, 60, 40),
+    combat_bg      = Color3.fromRGB(30, 14, 10),
+}
+
+-- ══════════════════════════════
+--  CONFIG — Ores
+-- ══════════════════════════════
+
+local ORES = {
+    { name = "Iron Node",   color = Color3.fromRGB(180, 190, 200), accent = Color3.fromRGB(120, 160, 210), icon = "⬡" },
+    { name = "Tin Node",    color = Color3.fromRGB(200, 210, 220), accent = Color3.fromRGB(160, 200, 230), icon = "⬡" },
+    { name = "Gold Node",   color = Color3.fromRGB(255, 215, 60),  accent = Color3.fromRGB(255, 180, 0),   icon = "⬡" },
+    { name = "Marble Node", color = Color3.fromRGB(240, 235, 228), accent = Color3.fromRGB(210, 205, 200), icon = "⬡" },
+    { name = "Copper Node", color = Color3.fromRGB(220, 130, 80),  accent = Color3.fromRGB(200, 100, 50),  icon = "⬡" },
+}
+
+local oreToggles    = {}
+local oreHighlights = {}
+
+for _, ore in ipairs(ORES) do
+    oreToggles[ore.name] = false
+end
+
+-- ══════════════════════════════
+--  OPTIMIZATION: Cached lookups
+-- ══════════════════════════════
+
+local oreSearchPatterns = {}
+for _, ore in ipairs(ORES) do
+    oreSearchPatterns[ore.name] = ore.name:lower():gsub(" node", "")
+end
+
+local cachedOreParts = {}
+local lastFullScan = 0
+
+local function rebuildOreCache()
+    for _, ore in ipairs(ORES) do
+        cachedOreParts[ore.name] = {}
+    end
+    local descendants = workspace:GetDescendants()
+    for _, obj in ipairs(descendants) do
+        if obj:IsA("BasePart") then
+            local objNameLower = obj.Name:lower()
+            local parentName = obj.Parent and obj.Parent.Name or ""
+            for _, ore in ipairs(ORES) do
+                local pattern = oreSearchPatterns[ore.name]
+                if objNameLower:find(pattern, 1, true) or obj.Name == ore.name or parentName == ore.name then
+                    table.insert(cachedOreParts[ore.name], obj)
+                    break
+                end
+            end
+        end
+    end
+    lastFullScan = tick()
+end
+
+-- ══════════════════════════════
+--  HIGHLIGHT HELPER (Pooled)
+-- ══════════════════════════════
+
+local highlightPool = {}
+
+local function getFromPool()
+    if #highlightPool > 0 then
+        return table.remove(highlightPool)
+    end
+    return nil
+end
+
+local function returnToPool(data)
+    data.highlight.Adornee = nil
+    data.highlight.Parent = nil
+    data.billboard.Adornee = nil
+    data.billboard.Parent = nil
+    table.insert(highlightPool, data)
+end
+
+local function applyHighlight(part, ore)
+    if oreHighlights[part] then return end
+    local pooled = getFromPool()
+    local h, bb, lbl
+
+    if pooled then
+        h = pooled.highlight
+        bb = pooled.billboard
+        lbl = pooled.label
+        h.Adornee = part
+        h.Color3 = ore.accent
+        h.SurfaceColor3 = ore.color
+        h.Parent = workspace
+        bb.Adornee = part
+        bb.StudsOffset = Vector3.new(0, (part.Size.Y / 2) + 1.2, 0)
+        bb.Parent = workspace
+        lbl.TextColor3 = ore.color
+        lbl.Text = ore.name
+    else
+        h = Instance.new("SelectionBox")
+        h.Adornee          = part
+        h.Color3           = ore.accent
+        h.LineThickness    = 0.06
+        h.SurfaceTransparency = 0.65
+        h.SurfaceColor3    = ore.color
+        h.Parent           = workspace
+
+        bb = Instance.new("BillboardGui")
+        bb.Adornee     = part
+        bb.Size        = UDim2.new(0, 80, 0, 22)
+        bb.StudsOffset = Vector3.new(0, (part.Size.Y / 2) + 1.2, 0)
+        bb.AlwaysOnTop = true
+        bb.Parent      = workspace
+
+        lbl = Instance.new("TextLabel")
+        lbl.Size                 = UDim2.new(1, 0, 1, 0)
+        lbl.BackgroundColor3     = Color3.fromRGB(10, 12, 18)
+        lbl.BackgroundTransparency = 0.25
+        lbl.TextColor3           = ore.color
+        lbl.Font                 = Enum.Font.GothamBold
+        lbl.TextSize             = 10
+        lbl.Text                 = ore.name
+        lbl.TextTruncate         = Enum.TextTruncate.AtEnd
+        lbl.Parent               = bb
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 4)
+        corner.Parent       = lbl
+    end
+
+    oreHighlights[part] = { highlight = h, billboard = bb, label = lbl }
+end
+
+local function removeHighlight(part)
+    local data = oreHighlights[part]
+    if data then
+        returnToPool(data)
+        oreHighlights[part] = nil
+    end
+end
+
+-- ══════════════════════════════
+--  OPTIMIZED SCAN (auto-cleanup on mine)
+-- ══════════════════════════════
+
+local function scanWorkspace()
+    if tick() - lastFullScan > 10 then
+        rebuildOreCache()
+    end
+    for _, ore in ipairs(ORES) do
+        local active = oreToggles[ore.name]
+        local parts = cachedOreParts[ore.name] or {}
+        for i = #parts, 1, -1 do
+            local obj = parts[i]
+            -- Auto-cleanup: if ore was mined (destroyed/removed), remove highlight immediately
+            if not obj or not obj.Parent then
+                table.remove(parts, i)
+                if obj and oreHighlights[obj] then
+                    removeHighlight(obj)
+                end
+            else
+                if active then
+                    applyHighlight(obj, ore)
+                else
+                    removeHighlight(obj)
+                end
+            end
+        end
+    end
+end
+
+-- Listen for parts being removed (mined ores disappear instantly from radar)
+workspace.DescendantRemoving:Connect(function(obj)
+    if oreHighlights[obj] then
+        removeHighlight(obj)
+        -- Remove from cache
+        for _, ore in ipairs(ORES) do
+            local parts = cachedOreParts[ore.name]
+            if parts then
+                for i = #parts, 1, -1 do
+                    if parts[i] == obj then
+                        table.remove(parts, i)
+                        break
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Listen for new parts added (new ore spawns get detected)
+workspace.DescendantAdded:Connect(function(obj)
+    if not obj:IsA("BasePart") then return end
+    task.defer(function()
+        if not obj or not obj.Parent then return end
+        local objNameLower = obj.Name:lower()
+        local parentName = obj.Parent and obj.Parent.Name or ""
+        for _, ore in ipairs(ORES) do
+            local pattern = oreSearchPatterns[ore.name]
+            if objNameLower:find(pattern, 1, true) or obj.Name == ore.name or parentName == ore.name then
+                if not cachedOreParts[ore.name] then
+                    cachedOreParts[ore.name] = {}
+                end
+                table.insert(cachedOreParts[ore.name], obj)
+                if oreToggles[ore.name] then
+                    applyHighlight(obj, ore)
+                end
+                break
+            end
+        end
+    end)
+end)
+
+local scanConnection
+local function startScanLoop()
+    if scanConnection then scanConnection:Disconnect() end
+    rebuildOreCache()
+    local elapsed = 0
+    scanConnection = RunService.Heartbeat:Connect(function(dt)
+        elapsed = elapsed + dt
+        if elapsed >= 2.5 then
+            elapsed = 0
+            scanWorkspace()
+        end
+    end)
+end
+startScanLoop()
+
+-- ══════════════════════════════
+--  TWEEN HELPER
+-- ══════════════════════════════
+
+local function quickTween(obj, props, duration)
+    duration = duration or 0.2
+    TweenService:Create(obj, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+-- ══════════════════════════════
+--  GUI CLEANUP
+-- ══════════════════════════════
+
+if PlayerGui:FindFirstChild("MoonCIV_GUI") then
+    PlayerGui.MoonCIV_GUI:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name           = "MoonCIV_GUI"
+ScreenGui.ResetOnSpawn   = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent         = PlayerGui
+
+-- ══════════════════════════════════════════════════════════════
+--  LAYOUT:
+--  MainFrame (380 x 520)
+--  ├─ TopBar          [0,0]    h=44
+--  ├─ AccentLine      [0,44]   h=2
+--  ├─ TabBar          [0,46]   h=38  (3 tabs: 33% each)
+--  ├─ TabIndicator    [0,84]   h=3
+--  ├─ Pages           [0,87]   fills
+--  └─ StatusBar       [bottom] h=24
+-- ══════════════════════════════════════════════════════════════
+
+local TOPBAR_H    = 44
+local ACCENT_H    = 2
+local TABBAR_H    = 38
+local INDICATOR_H = 3
+local STATUSBAR_H = 24
+local HEADER_Y    = TOPBAR_H + ACCENT_H + TABBAR_H + INDICATOR_H
+local FULL_W      = 380
+local FULL_H      = 520
+
+local TAB_COUNT   = 3
+
+-- ══════════════════════════════
+--  MAIN FRAME
+-- ══════════════════════════════
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name              = "MainFrame"
+MainFrame.Size              = UDim2.new(0, FULL_W, 0, FULL_H)
+MainFrame.Position          = UDim2.new(0.5, -FULL_W/2, 0.5, -FULL_H/2)
+MainFrame.BackgroundColor3  = THEME.bg_main
+MainFrame.BorderSizePixel   = 0
+MainFrame.ClipsDescendants  = true
+MainFrame.Parent            = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color       = THEME.stroke_default
+MainStroke.Thickness   = 1.4
+MainStroke.Transparency = 0.2
+MainStroke.Parent      = MainFrame
+
+local Shadow = Instance.new("ImageLabel")
+Shadow.Size                  = UDim2.new(1, 44, 1, 44)
+Shadow.Position              = UDim2.new(0, -22, 0, -22)
+Shadow.BackgroundTransparency = 1
+Shadow.Image                 = "rbxassetid://6014261993"
+Shadow.ImageColor3           = Color3.fromRGB(20, 12, 0)
+Shadow.ImageTransparency     = 0.4
+Shadow.ScaleType             = Enum.ScaleType.Slice
+Shadow.SliceCenter           = Rect.new(49, 49, 450, 450)
+Shadow.ZIndex                = 0
+Shadow.Parent                = MainFrame
+
+-- ══════════════════════════════
+--  TOPBAR
+-- ══════════════════════════════
+
+local TopBar = Instance.new("Frame")
+TopBar.Name             = "TopBar"
+TopBar.Size             = UDim2.new(1, 0, 0, TOPBAR_H)
+TopBar.Position         = UDim2.new(0, 0, 0, 0)
+TopBar.BackgroundColor3 = THEME.bg_topbar
+TopBar.BorderSizePixel  = 0
+TopBar.ZIndex           = 10
+TopBar.Parent           = MainFrame
+
+local TopFill = Instance.new("Frame")
+TopFill.Size             = UDim2.new(1, 0, 0, 14)
+TopFill.Position         = UDim2.new(0, 0, 1, -14)
+TopFill.BackgroundColor3 = THEME.bg_topbar
+TopFill.BorderSizePixel  = 0
+TopFill.ZIndex           = 10
+TopFill.Parent           = TopBar
+
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 14)
+
+local TitleIcon = Instance.new("TextLabel")
+TitleIcon.Size                 = UDim2.new(0, 28, 0, 28)
+TitleIcon.Position             = UDim2.new(0, 12, 0.5, -14)
+TitleIcon.BackgroundTransparency = 1
+TitleIcon.Text                 = "🥭"
+TitleIcon.TextSize             = 20
+TitleIcon.Font                 = Enum.Font.GothamBold
+TitleIcon.ZIndex               = 11
+TitleIcon.Parent               = TopBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size                 = UDim2.new(0, 150, 0, 20)
+TitleLabel.Position             = UDim2.new(0, 44, 0, 5)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text                 = "MOON CIV SCRIPT"
+TitleLabel.TextColor3           = THEME.text_primary
+TitleLabel.Font                 = Enum.Font.GothamBold
+TitleLabel.TextSize             = 13
+TitleLabel.TextXAlignment       = Enum.TextXAlignment.Left
+TitleLabel.ZIndex               = 11
+TitleLabel.Parent               = TopBar
+
+local SubLabel = Instance.new("TextLabel")
+SubLabel.Size                 = UDim2.new(0, 150, 0, 14)
+SubLabel.Position             = UDim2.new(0, 44, 0, 24)
+SubLabel.BackgroundTransparency = 1
+SubLabel.Text                 = "v3.0.0 — Combat Ready"
+SubLabel.TextColor3           = THEME.text_muted
+SubLabel.Font                 = Enum.Font.Gotham
+SubLabel.TextSize             = 10
+SubLabel.TextXAlignment       = Enum.TextXAlignment.Left
+SubLabel.ZIndex               = 11
+SubLabel.Parent               = TopBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size              = UDim2.new(0, 28, 0, 28)
+CloseBtn.Position          = UDim2.new(1, -38, 0.5, -14)
+CloseBtn.BackgroundColor3  = THEME.danger
+CloseBtn.BackgroundTransparency = 0.35
+CloseBtn.Text              = "✕"
+CloseBtn.TextColor3        = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font              = Enum.Font.GothamBold
+CloseBtn.TextSize          = 12
+CloseBtn.BorderSizePixel   = 0
+CloseBtn.ZIndex            = 12
+CloseBtn.Parent            = TopBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size              = UDim2.new(0, 28, 0, 28)
+MinBtn.Position          = UDim2.new(1, -72, 0.5, -14)
+MinBtn.BackgroundColor3  = THEME.accent_amber
+MinBtn.BackgroundTransparency = 0.3
+MinBtn.Text              = "─"
+MinBtn.TextColor3        = Color3.fromRGB(255, 255, 255)
+MinBtn.Font              = Enum.Font.GothamBold
+MinBtn.TextSize          = 14
+MinBtn.BorderSizePixel   = 0
+MinBtn.ZIndex            = 12
+MinBtn.Parent            = TopBar
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+-- ══════════════════════════════
+--  ACCENT LINE
+-- ══════════════════════════════
+
+local AccentLine = Instance.new("Frame")
+AccentLine.Size             = UDim2.new(1, 0, 0, ACCENT_H)
+AccentLine.Position         = UDim2.new(0, 0, 0, TOPBAR_H)
+AccentLine.BackgroundColor3 = THEME.accent_orange
+AccentLine.BorderSizePixel  = 0
+AccentLine.ZIndex           = 10
+AccentLine.Parent           = MainFrame
+
+local AccentGrad = Instance.new("UIGradient")
+AccentGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   THEME.accent_deep),
+    ColorSequenceKeypoint.new(0.3, THEME.accent_orange),
+    ColorSequenceKeypoint.new(0.7, THEME.accent_yellow),
+    ColorSequenceKeypoint.new(1,   THEME.accent_deep),
+})
+AccentGrad.Parent = AccentLine
+
+-- ══════════════════════════════
+--  TAB BAR (3 tabs)
+-- ══════════════════════════════
+
+local TabBar = Instance.new("Frame")
+TabBar.Name             = "TabBar"
+TabBar.Size             = UDim2.new(1, 0, 0, TABBAR_H)
+TabBar.Position         = UDim2.new(0, 0, 0, TOPBAR_H + ACCENT_H)
+TabBar.BackgroundColor3 = THEME.bg_tabbar
+TabBar.BorderSizePixel  = 0
+TabBar.ZIndex           = 10
+TabBar.Parent           = MainFrame
+
+-- Sliding indicator
+local TabIndicator = Instance.new("Frame")
+TabIndicator.Name             = "TabIndicator"
+TabIndicator.Size             = UDim2.new(1/TAB_COUNT, 0, 0, INDICATOR_H)
+TabIndicator.Position         = UDim2.new(0, 0, 0, TOPBAR_H + ACCENT_H + TABBAR_H)
+TabIndicator.BackgroundColor3 = THEME.accent_orange
+TabIndicator.BorderSizePixel  = 0
+TabIndicator.ZIndex           = 11
+TabIndicator.Parent           = MainFrame
+
+local IndicatorGrad = Instance.new("UIGradient")
+IndicatorGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   THEME.accent_deep),
+    ColorSequenceKeypoint.new(0.5, THEME.accent_yellow),
+    ColorSequenceKeypoint.new(1,   THEME.accent_deep),
+})
+IndicatorGrad.Parent = TabIndicator
+Instance.new("UICorner", TabIndicator).CornerRadius = UDim.new(1, 0)
+
+-- Tab buttons
+local tabDefs = {
+    {id = "Xray",   label = "⬡ Xray",   index = 0},
+    {id = "Beta",   label = "👥 Beta",   index = 1},
+    {id = "Combat", label = "⚔ Combat",  index = 2},
+}
+
+local tabBtns = {}
+local tabPages = {}
+
+for _, def in ipairs(tabDefs) do
+    local btn = Instance.new("TextButton")
+    btn.Size              = UDim2.new(1/TAB_COUNT, 0, 1, 0)
+    btn.Position          = UDim2.new(def.index/TAB_COUNT, 0, 0, 0)
+    btn.BackgroundColor3  = def.index == 0 and THEME.bg_tab_active or THEME.bg_tabbar
+    btn.BackgroundTransparency = def.index == 0 and 0 or 0.3
+    btn.Text              = def.label
+    btn.TextColor3        = def.index == 0 and THEME.accent_yellow or THEME.text_muted
+    btn.Font              = Enum.Font.GothamBold
+    btn.TextSize          = 12
+    btn.BorderSizePixel   = 0
+    btn.ZIndex            = 11
+    btn.Parent            = TabBar
+    tabBtns[def.id] = btn
+end
+
+-- ══════════════════════════════
+--  PAGES
+-- ══════════════════════════════
+
+local PAGE_Y = HEADER_Y
+local PAGE_H = FULL_H - PAGE_Y - STATUSBAR_H
+
+local function makePage(name, visible)
+    local page = Instance.new("ScrollingFrame")
+    page.Name                    = name
+    page.Size                    = UDim2.new(1, 0, 0, PAGE_H)
+    page.Position                = UDim2.new(0, 0, 0, PAGE_Y)
+    page.BackgroundTransparency  = 1
+    page.BorderSizePixel         = 0
+    page.ScrollBarThickness      = 3
+    page.ScrollBarImageColor3    = THEME.accent_orange
+    page.CanvasSize              = UDim2.new(0, 0, 0, 0)
+    page.AutomaticCanvasSize     = Enum.AutomaticSize.Y
+    page.Visible                 = visible
+    page.ZIndex                  = 5
+    page.Parent                  = MainFrame
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft   = UDim.new(0, 14)
+    pad.PaddingRight  = UDim.new(0, 14)
+    pad.PaddingTop    = UDim.new(0, 10)
+    pad.PaddingBottom = UDim.new(0, 10)
+    pad.Parent        = page
+
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Vertical
+    layout.Padding       = UDim.new(0, 6)
+    layout.Parent        = page
+
+    return page
+end
+
+local XrayPage  = makePage("XrayPage", true)
+local BetaPage  = makePage("BetaPage", false)
+local CombatPage = makePage("CombatPage", false)
+
+tabPages["Xray"]   = XrayPage
+tabPages["Beta"]   = BetaPage
+tabPages["Combat"] = CombatPage
+
+-- ══════════════════════════════
+--  TAB SWITCH LOGIC
+-- ══════════════════════════════
+
+local activeTab = "Xray"
+
+local function switchTab(newTab)
+    if newTab == activeTab then return end
+    activeTab = newTab
+    playClick()
+
+    -- Find tab index
+    local tabIndex = 0
+    for _, def in ipairs(tabDefs) do
+        if def.id == newTab then tabIndex = def.index; break end
+    end
+
+    -- Slide indicator
+    quickTween(TabIndicator, {Position = UDim2.new(tabIndex/TAB_COUNT, 0, 0, TOPBAR_H + ACCENT_H + TABBAR_H)}, 0.25)
+
+    -- Update button styles
+    for id, btn in pairs(tabBtns) do
+        local isActive = (id == newTab)
+        quickTween(btn, {
+            BackgroundColor3 = isActive and THEME.bg_tab_active or THEME.bg_tabbar,
+            BackgroundTransparency = isActive and 0 or 0.3,
+        }, 0.2)
+        btn.TextColor3 = isActive and THEME.accent_yellow or THEME.text_muted
+    end
+
+    -- Show/hide pages
+    for id, page in pairs(tabPages) do
+        page.Visible = (id == newTab)
+        if id == newTab then
+            page.CanvasPosition = Vector2.new(0, 0)
+        end
+    end
+end
+
+for _, def in ipairs(tabDefs) do
+    local id = def.id
+    tabBtns[id].MouseButton1Click:Connect(function() switchTab(id) end)
+    tabBtns[id].MouseEnter:Connect(function()
+        if activeTab ~= id then quickTween(tabBtns[id], {BackgroundTransparency = 0.15}, 0.1) end
+    end)
+    tabBtns[id].MouseLeave:Connect(function()
+        if activeTab ~= id then quickTween(tabBtns[id], {BackgroundTransparency = 0.3}, 0.1) end
+    end)
+end
+
+-- ══════════════════════════════════════════════════════════════
+--         XRAY PAGE CONTENT
+-- ══════════════════════════════════════════════════════════════
+
+local XraySectionLabel = Instance.new("TextLabel")
+XraySectionLabel.Size                 = UDim2.new(1, 0, 0, 24)
+XraySectionLabel.BackgroundTransparency = 1
+XraySectionLabel.Text                 = "NODE VISIBILITY"
+XraySectionLabel.TextColor3           = THEME.accent_orange
+XraySectionLabel.Font                 = Enum.Font.GothamBold
+XraySectionLabel.TextSize             = 10
+XraySectionLabel.TextXAlignment       = Enum.TextXAlignment.Left
+XraySectionLabel.Parent               = XrayPage
+
+local XrayDivider = Instance.new("Frame")
+XrayDivider.Size             = UDim2.new(1, 0, 0, 1)
+XrayDivider.BackgroundColor3 = THEME.stroke_default
+XrayDivider.BorderSizePixel  = 0
+XrayDivider.Parent           = XrayPage
+
+-- Ore info note
+local XrayNote = Instance.new("TextLabel")
+XrayNote.Size                 = UDim2.new(1, 0, 0, 18)
+XrayNote.BackgroundTransparency = 1
+XrayNote.Text                 = "AlwaysOnTop — visible at any render distance"
+XrayNote.TextColor3           = THEME.text_muted
+XrayNote.Font                 = Enum.Font.Gotham
+XrayNote.TextSize             = 9
+XrayNote.TextXAlignment       = Enum.TextXAlignment.Left
+XrayNote.Parent               = XrayPage
+
+local oreButtons = {}
+
+local function createOreButton(ore)
+    local Row = Instance.new("Frame")
+    Row.Name             = ore.name
+    Row.Size             = UDim2.new(1, 0, 0, 54)
+    Row.BackgroundColor3 = THEME.bg_card
+    Row.BorderSizePixel  = 0
+    Row.Parent           = XrayPage
+    Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 9)
+
+    local RowStroke = Instance.new("UIStroke")
+    RowStroke.Color     = THEME.stroke_default
+    RowStroke.Thickness = 1
+    RowStroke.Parent    = Row
+
+    local IconBg = Instance.new("Frame")
+    IconBg.Size             = UDim2.new(0, 38, 0, 38)
+    IconBg.Position         = UDim2.new(0, 10, 0.5, -19)
+    IconBg.BackgroundColor3 = ore.accent
+    IconBg.BackgroundTransparency = 0.7
+    IconBg.BorderSizePixel  = 0
+    IconBg.Parent           = Row
+    Instance.new("UICorner", IconBg).CornerRadius = UDim.new(0, 9)
+
+    local IconLabel = Instance.new("TextLabel")
+    IconLabel.Size = UDim2.new(1, 0, 1, 0)
+    IconLabel.BackgroundTransparency = 1
+    IconLabel.Text = ore.icon
+    IconLabel.TextColor3 = ore.color
+    IconLabel.Font = Enum.Font.GothamBold
+    IconLabel.TextSize = 20
+    IconLabel.Parent = IconBg
+
+    local NameLabel = Instance.new("TextLabel")
+    NameLabel.Size = UDim2.new(0, 160, 0, 20)
+    NameLabel.Position = UDim2.new(0, 58, 0, 8)
+    NameLabel.BackgroundTransparency = 1
+    NameLabel.Text = ore.name
+    NameLabel.TextColor3 = THEME.text_primary
+    NameLabel.Font = Enum.Font.GothamBold
+    NameLabel.TextSize = 12
+    NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    NameLabel.Parent = Row
+
+    local StatusLabel = Instance.new("TextLabel")
+    StatusLabel.Size = UDim2.new(0, 160, 0, 16)
+    StatusLabel.Position = UDim2.new(0, 58, 0, 29)
+    StatusLabel.BackgroundTransparency = 1
+    StatusLabel.Text = "Tracking: OFF"
+    StatusLabel.TextColor3 = THEME.text_muted
+    StatusLabel.Font = Enum.Font.Gotham
+    StatusLabel.TextSize = 10
+    StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    StatusLabel.Parent = Row
+
+    local ToggleTrack = Instance.new("Frame")
+    ToggleTrack.Size = UDim2.new(0, 44, 0, 24)
+    ToggleTrack.Position = UDim2.new(1, -56, 0.5, -12)
+    ToggleTrack.BackgroundColor3 = THEME.toggle_off_bg
+    ToggleTrack.BorderSizePixel = 0
+    ToggleTrack.Parent = Row
+    Instance.new("UICorner", ToggleTrack).CornerRadius = UDim.new(1, 0)
+
+    local TrackStroke = Instance.new("UIStroke")
+    TrackStroke.Color = THEME.stroke_default
+    TrackStroke.Thickness = 1
+    TrackStroke.Parent = ToggleTrack
+
+    local Knob = Instance.new("Frame")
+    Knob.Size = UDim2.new(0, 18, 0, 18)
+    Knob.Position = UDim2.new(0, 3, 0.5, -9)
+    Knob.BackgroundColor3 = THEME.toggle_off_knob
+    Knob.BorderSizePixel = 0
+    Knob.Parent = ToggleTrack
+    Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+    local ClickBtn = Instance.new("TextButton")
+    ClickBtn.Size = UDim2.new(1, 0, 1, 0)
+    ClickBtn.BackgroundTransparency = 1
+    ClickBtn.Text = ""
+    ClickBtn.ZIndex = 6
+    ClickBtn.Parent = Row
+
+    local toggled = false
+
+    local function setToggle(state)
+        toggled = state
+        oreToggles[ore.name] = state
+        playToggle()
+        if state then
+            quickTween(ToggleTrack, {BackgroundColor3 = THEME.toggle_on_bg})
+            quickTween(Knob, {Position = UDim2.new(0, 23, 0.5, -9), BackgroundColor3 = THEME.toggle_on_knob})
+            quickTween(Row, {BackgroundColor3 = Color3.fromRGB(32, 26, 14)})
+            StatusLabel.Text = "Tracking: ON"
+            StatusLabel.TextColor3 = THEME.accent_yellow
+            TrackStroke.Color = THEME.stroke_active
+            RowStroke.Color = THEME.stroke_active
+            RowStroke.Transparency = 0.4
+        else
+            quickTween(ToggleTrack, {BackgroundColor3 = THEME.toggle_off_bg})
+            quickTween(Knob, {Position = UDim2.new(0, 3, 0.5, -9), BackgroundColor3 = THEME.toggle_off_knob})
+            quickTween(Row, {BackgroundColor3 = THEME.bg_card})
+            StatusLabel.Text = "Tracking: OFF"
+            StatusLabel.TextColor3 = THEME.text_muted
+            TrackStroke.Color = THEME.stroke_default
+            RowStroke.Color = THEME.stroke_default
+            RowStroke.Transparency = 0
+        end
+        scanWorkspace()
+    end
+
+    ClickBtn.MouseButton1Click:Connect(function() setToggle(not toggled) end)
+    ClickBtn.MouseEnter:Connect(function()
+        if not toggled then quickTween(Row, {BackgroundColor3 = THEME.bg_card_hover}, 0.12) end
+    end)
+    ClickBtn.MouseLeave:Connect(function()
+        if not toggled then quickTween(Row, {BackgroundColor3 = THEME.bg_card}, 0.12) end
+    end)
+
+    oreButtons[ore.name] = { setToggle = setToggle }
+end
+
+for _, ore in ipairs(ORES) do
+    createOreButton(ore)
+end
+
+-- Spacer + Footer
+local XraySpacer = Instance.new("Frame")
+XraySpacer.Size = UDim2.new(1, 0, 0, 4)
+XraySpacer.BackgroundTransparency = 1
+XraySpacer.Parent = XrayPage
+
+local XrayDiv2 = Instance.new("Frame")
+XrayDiv2.Size = UDim2.new(1, 0, 0, 1)
+XrayDiv2.BackgroundColor3 = THEME.stroke_default
+XrayDiv2.BorderSizePixel = 0
+XrayDiv2.Parent = XrayPage
+
+local FooterRow = Instance.new("Frame")
+FooterRow.Size = UDim2.new(1, 0, 0, 40)
+FooterRow.BackgroundTransparency = 1
+FooterRow.Parent = XrayPage
+
+local FootLayout = Instance.new("UIListLayout")
+FootLayout.FillDirection = Enum.FillDirection.Horizontal
+FootLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+FootLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+FootLayout.Padding = UDim.new(0, 8)
+FootLayout.Parent = FooterRow
+
+local AllOnBtn = Instance.new("TextButton")
+AllOnBtn.Size = UDim2.new(0, 152, 0, 32)
+AllOnBtn.BackgroundColor3 = Color3.fromRGB(60, 40, 10)
+AllOnBtn.Text = "▶  Enable All"
+AllOnBtn.TextColor3 = THEME.accent_yellow
+AllOnBtn.Font = Enum.Font.GothamBold
+AllOnBtn.TextSize = 11
+AllOnBtn.BorderSizePixel = 0
+AllOnBtn.Parent = FooterRow
+Instance.new("UICorner", AllOnBtn).CornerRadius = UDim.new(0, 8)
+
+local aOnS = Instance.new("UIStroke")
+aOnS.Color = THEME.accent_orange; aOnS.Thickness = 1; aOnS.Transparency = 0.4; aOnS.Parent = AllOnBtn
+
+local AllOffBtn = Instance.new("TextButton")
+AllOffBtn.Size = UDim2.new(0, 152, 0, 32)
+AllOffBtn.BackgroundColor3 = THEME.bg_card
+AllOffBtn.Text = "■  Disable All"
+AllOffBtn.TextColor3 = THEME.text_muted
+AllOffBtn.Font = Enum.Font.GothamBold
+AllOffBtn.TextSize = 11
+AllOffBtn.BorderSizePixel = 0
+AllOffBtn.Parent = FooterRow
+Instance.new("UICorner", AllOffBtn).CornerRadius = UDim.new(0, 8)
+
+local aOffS = Instance.new("UIStroke")
+aOffS.Color = THEME.stroke_default; aOffS.Thickness = 1; aOffS.Transparency = 0.3; aOffS.Parent = AllOffBtn
+
+AllOnBtn.MouseButton1Click:Connect(function()
+    playClick()
+    for _, ore in ipairs(ORES) do if oreButtons[ore.name] then oreButtons[ore.name].setToggle(true) end end
+end)
+AllOffBtn.MouseButton1Click:Connect(function()
+    playClick()
+    for _, ore in ipairs(ORES) do if oreButtons[ore.name] then oreButtons[ore.name].setToggle(false) end end
+end)
+
+AllOnBtn.MouseEnter:Connect(function() quickTween(AllOnBtn, {BackgroundColor3 = Color3.fromRGB(75, 50, 14)}, 0.1) end)
+AllOnBtn.MouseLeave:Connect(function() quickTween(AllOnBtn, {BackgroundColor3 = Color3.fromRGB(60, 40, 10)}, 0.1) end)
+AllOffBtn.MouseEnter:Connect(function() quickTween(AllOffBtn, {BackgroundColor3 = THEME.bg_card_hover}, 0.1) end)
+AllOffBtn.MouseLeave:Connect(function() quickTween(AllOffBtn, {BackgroundColor3 = THEME.bg_card}, 0.1) end)
+
+-- ══════════════════════════════════════════════════════════════
+--         BETA PAGE CONTENT — Team Player Radar
+-- ══════════════════════════════════════════════════════════════
+
+local BetaHeaderLabel = Instance.new("TextLabel")
+BetaHeaderLabel.Size = UDim2.new(1, 0, 0, 24)
+BetaHeaderLabel.BackgroundTransparency = 1
+BetaHeaderLabel.Text = "TEAM PLAYER RADAR"
+BetaHeaderLabel.TextColor3 = THEME.accent_orange
+BetaHeaderLabel.Font = Enum.Font.GothamBold
+BetaHeaderLabel.TextSize = 10
+BetaHeaderLabel.TextXAlignment = Enum.TextXAlignment.Left
+BetaHeaderLabel.Parent = BetaPage
+
+local BetaDivider1 = Instance.new("Frame")
+BetaDivider1.Size = UDim2.new(1, 0, 0, 1)
+BetaDivider1.BackgroundColor3 = THEME.stroke_default
+BetaDivider1.BorderSizePixel = 0
+BetaDivider1.Parent = BetaPage
+
+-- Range Slider
+local SliderCard = Instance.new("Frame")
+SliderCard.Size = UDim2.new(1, 0, 0, 72)
+SliderCard.BackgroundColor3 = THEME.bg_card
+SliderCard.BorderSizePixel = 0
+SliderCard.Parent = BetaPage
+Instance.new("UICorner", SliderCard).CornerRadius = UDim.new(0, 9)
+local scStroke = Instance.new("UIStroke"); scStroke.Color = THEME.stroke_default; scStroke.Thickness = 1; scStroke.Parent = SliderCard
+
+local SliderTitle = Instance.new("TextLabel")
+SliderTitle.Size = UDim2.new(0.5, 0, 0, 18)
+SliderTitle.Position = UDim2.new(0, 12, 0, 6)
+SliderTitle.BackgroundTransparency = 1
+SliderTitle.Text = "📏 Range (Studs)"
+SliderTitle.TextColor3 = THEME.text_secondary
+SliderTitle.Font = Enum.Font.GothamBold
+SliderTitle.TextSize = 10
+SliderTitle.TextXAlignment = Enum.TextXAlignment.Left
+SliderTitle.Parent = SliderCard
+
+local RangeValueLabel = Instance.new("TextLabel")
+RangeValueLabel.Size = UDim2.new(0.5, -12, 0, 18)
+RangeValueLabel.Position = UDim2.new(0.5, 0, 0, 6)
+RangeValueLabel.BackgroundTransparency = 1
+RangeValueLabel.Text = "200 studs"
+RangeValueLabel.TextColor3 = THEME.accent_yellow
+RangeValueLabel.Font = Enum.Font.GothamBold
+RangeValueLabel.TextSize = 12
+RangeValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+RangeValueLabel.Parent = SliderCard
+
+local SliderTrack = Instance.new("Frame")
+SliderTrack.Size = UDim2.new(1, -28, 0, 8)
+SliderTrack.Position = UDim2.new(0, 14, 0, 34)
+SliderTrack.BackgroundColor3 = THEME.toggle_off_bg
+SliderTrack.BorderSizePixel = 0
+SliderTrack.Parent = SliderCard
+Instance.new("UICorner", SliderTrack).CornerRadius = UDim.new(1, 0)
+
+local SliderFill = Instance.new("Frame")
+SliderFill.Size = UDim2.new(0.158, 0, 1, 0)
+SliderFill.BackgroundColor3 = THEME.accent_orange
+SliderFill.BorderSizePixel = 0
+SliderFill.Parent = SliderTrack
+Instance.new("UICorner", SliderFill).CornerRadius = UDim.new(1, 0)
+
+local FillGrad = Instance.new("UIGradient")
+FillGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, THEME.accent_deep),
+    ColorSequenceKeypoint.new(1, THEME.accent_yellow),
+})
+FillGrad.Parent = SliderFill
+
+local SliderKnob = Instance.new("Frame")
+SliderKnob.Size = UDim2.new(0, 20, 0, 20)
+SliderKnob.Position = UDim2.new(0.158, -10, 0.5, -10)
+SliderKnob.BackgroundColor3 = THEME.accent_yellow
+SliderKnob.BorderSizePixel = 0
+SliderKnob.ZIndex = 8
+SliderKnob.Parent = SliderTrack
+Instance.new("UICorner", SliderKnob).CornerRadius = UDim.new(1, 0)
+local kg = Instance.new("UIStroke"); kg.Color = THEME.accent_orange; kg.Thickness = 2; kg.Transparency = 0.3; kg.Parent = SliderKnob
+
+local MinLabel = Instance.new("TextLabel")
+MinLabel.Size = UDim2.new(0.3, 0, 0, 14); MinLabel.Position = UDim2.new(0, 14, 0, 52)
+MinLabel.BackgroundTransparency = 1; MinLabel.Text = "50"; MinLabel.TextColor3 = THEME.text_muted
+MinLabel.Font = Enum.Font.Gotham; MinLabel.TextSize = 9; MinLabel.TextXAlignment = Enum.TextXAlignment.Left
+MinLabel.Parent = SliderCard
+
+local MaxLabel = Instance.new("TextLabel")
+MaxLabel.Size = UDim2.new(0.3, -14, 0, 14); MaxLabel.Position = UDim2.new(0.7, 0, 0, 52)
+MaxLabel.BackgroundTransparency = 1; MaxLabel.Text = "1000"; MaxLabel.TextColor3 = THEME.text_muted
+MaxLabel.Font = Enum.Font.Gotham; MaxLabel.TextSize = 9; MaxLabel.TextXAlignment = Enum.TextXAlignment.Right
+MaxLabel.Parent = SliderCard
+
+local MIN_RANGE = 50
+local MAX_RANGE = 1000
+local currentRange = 200
+local sliderDragging = false
+
+local function updateSliderVisual(ratio)
+    ratio = math.clamp(ratio, 0, 1)
+    currentRange = math.floor(MIN_RANGE + (MAX_RANGE - MIN_RANGE) * ratio)
+    currentRange = math.floor(currentRange / 10 + 0.5) * 10
+    currentRange = math.clamp(currentRange, MIN_RANGE, MAX_RANGE)
+    local actualRatio = (currentRange - MIN_RANGE) / (MAX_RANGE - MIN_RANGE)
+    SliderFill.Size = UDim2.new(actualRatio, 0, 1, 0)
+    SliderKnob.Position = UDim2.new(actualRatio, -10, 0.5, -10)
+    RangeValueLabel.Text = tostring(currentRange) .. " studs"
+end
+
+local SliderHitArea = Instance.new("TextButton")
+SliderHitArea.Size = UDim2.new(1, 0, 1, 20)
+SliderHitArea.Position = UDim2.new(0, 0, 0, -10)
+SliderHitArea.BackgroundTransparency = 1
+SliderHitArea.Text = ""; SliderHitArea.ZIndex = 10; SliderHitArea.Parent = SliderTrack
+
+SliderHitArea.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        sliderDragging = true
+        local relX = input.Position.X - SliderTrack.AbsolutePosition.X
+        updateSliderVisual(relX / SliderTrack.AbsoluteSize.X)
+    end
+end)
+
+-- Team selector
+local TeamSelectorCard = Instance.new("Frame")
+TeamSelectorCard.Size = UDim2.new(1, 0, 0, 48)
+TeamSelectorCard.BackgroundColor3 = THEME.bg_card
+TeamSelectorCard.BorderSizePixel = 0
+TeamSelectorCard.Parent = BetaPage
+Instance.new("UICorner", TeamSelectorCard).CornerRadius = UDim.new(0, 9)
+local tsS = Instance.new("UIStroke"); tsS.Color = THEME.stroke_default; tsS.Thickness = 1; tsS.Parent = TeamSelectorCard
+
+local TeamIcon = Instance.new("TextLabel")
+TeamIcon.Size = UDim2.new(0, 30, 1, 0); TeamIcon.Position = UDim2.new(0, 8, 0, 0)
+TeamIcon.BackgroundTransparency = 1; TeamIcon.Text = "🏳️"; TeamIcon.TextSize = 18
+TeamIcon.Font = Enum.Font.GothamBold; TeamIcon.Parent = TeamSelectorCard
+
+local PrevTeamBtn = Instance.new("TextButton")
+PrevTeamBtn.Size = UDim2.new(0, 32, 0, 32); PrevTeamBtn.Position = UDim2.new(0, 40, 0.5, -16)
+PrevTeamBtn.BackgroundColor3 = Color3.fromRGB(40, 32, 18); PrevTeamBtn.Text = "◀"
+PrevTeamBtn.TextColor3 = THEME.accent_yellow; PrevTeamBtn.Font = Enum.Font.GothamBold
+PrevTeamBtn.TextSize = 14; PrevTeamBtn.BorderSizePixel = 0; PrevTeamBtn.ZIndex = 6; PrevTeamBtn.Parent = TeamSelectorCard
+Instance.new("UICorner", PrevTeamBtn).CornerRadius = UDim.new(0, 7)
+
+local TeamNameDisplay = Instance.new("TextLabel")
+TeamNameDisplay.Size = UDim2.new(1, -152, 1, 0); TeamNameDisplay.Position = UDim2.new(0, 78, 0, 0)
+TeamNameDisplay.BackgroundTransparency = 1; TeamNameDisplay.Text = "No Teams"
+TeamNameDisplay.TextColor3 = THEME.accent_yellow; TeamNameDisplay.Font = Enum.Font.GothamBold
+TeamNameDisplay.TextSize = 13; TeamNameDisplay.TextTruncate = Enum.TextTruncate.AtEnd
+TeamNameDisplay.Parent = TeamSelectorCard
+
+local NextTeamBtn = Instance.new("TextButton")
+NextTeamBtn.Size = UDim2.new(0, 32, 0, 32); NextTeamBtn.Position = UDim2.new(1, -44, 0.5, -16)
+NextTeamBtn.BackgroundColor3 = Color3.fromRGB(40, 32, 18); NextTeamBtn.Text = "▶"
+NextTeamBtn.TextColor3 = THEME.accent_yellow; NextTeamBtn.Font = Enum.Font.GothamBold
+NextTeamBtn.TextSize = 14; NextTeamBtn.BorderSizePixel = 0; NextTeamBtn.ZIndex = 6; NextTeamBtn.Parent = TeamSelectorCard
+Instance.new("UICorner", NextTeamBtn).CornerRadius = UDim.new(0, 7)
+
+PrevTeamBtn.MouseEnter:Connect(function() quickTween(PrevTeamBtn, {BackgroundColor3 = Color3.fromRGB(55, 44, 24)}, 0.1) end)
+PrevTeamBtn.MouseLeave:Connect(function() quickTween(PrevTeamBtn, {BackgroundColor3 = Color3.fromRGB(40, 32, 18)}, 0.1) end)
+NextTeamBtn.MouseEnter:Connect(function() quickTween(NextTeamBtn, {BackgroundColor3 = Color3.fromRGB(55, 44, 24)}, 0.1) end)
+NextTeamBtn.MouseLeave:Connect(function() quickTween(NextTeamBtn, {BackgroundColor3 = Color3.fromRGB(40, 32, 18)}, 0.1) end)
+
+-- Activate
+local ActivateBtn = Instance.new("TextButton")
+ActivateBtn.Size = UDim2.new(1, 0, 0, 38)
+ActivateBtn.BackgroundColor3 = Color3.fromRGB(60, 40, 10)
+ActivateBtn.Text = "🔍  Activate Radar"
+ActivateBtn.TextColor3 = THEME.accent_yellow
+ActivateBtn.Font = Enum.Font.GothamBold
+ActivateBtn.TextSize = 12; ActivateBtn.BorderSizePixel = 0; ActivateBtn.Parent = BetaPage
+Instance.new("UICorner", ActivateBtn).CornerRadius = UDim.new(0, 8)
+local actS = Instance.new("UIStroke"); actS.Color = THEME.accent_orange; actS.Thickness = 1; actS.Transparency = 0.3; actS.Parent = ActivateBtn
+
+local BetaDivider2 = Instance.new("Frame")
+BetaDivider2.Size = UDim2.new(1, 0, 0, 1); BetaDivider2.BackgroundColor3 = THEME.stroke_default
+BetaDivider2.BorderSizePixel = 0; BetaDivider2.Parent = BetaPage
+
+local PlayersHeaderLabel = Instance.new("TextLabel")
+PlayersHeaderLabel.Size = UDim2.new(1, 0, 0, 22); PlayersHeaderLabel.BackgroundTransparency = 1
+PlayersHeaderLabel.Text = "PLAYERS — Radar inactive"; PlayersHeaderLabel.TextColor3 = THEME.text_muted
+PlayersHeaderLabel.Font = Enum.Font.GothamBold; PlayersHeaderLabel.TextSize = 9
+PlayersHeaderLabel.TextXAlignment = Enum.TextXAlignment.Left; PlayersHeaderLabel.Parent = BetaPage
+
+local PlayerListFrame = Instance.new("Frame")
+PlayerListFrame.Name = "PlayerListFrame"; PlayerListFrame.Size = UDim2.new(1, 0, 0, 0)
+PlayerListFrame.BackgroundTransparency = 1; PlayerListFrame.AutomaticSize = Enum.AutomaticSize.Y
+PlayerListFrame.Parent = BetaPage
+
+local PlayerListLayout = Instance.new("UIListLayout")
+PlayerListLayout.FillDirection = Enum.FillDirection.Vertical; PlayerListLayout.Padding = UDim.new(0, 4)
+PlayerListLayout.Parent = PlayerListFrame
+
+-- Beta logic
+local teamList = {}
+local selectedTeamIndex = 0
+local betaActivated = false
+
+local function getTeams()
+    local teams = {}
+    for _, team in ipairs(Teams:GetTeams()) do table.insert(teams, team) end
+    return teams
+end
+
+local function refreshTeamList()
+    teamList = getTeams()
+    if #teamList == 0 then
+        selectedTeamIndex = 0
+        TeamNameDisplay.Text = "No Teams"; TeamNameDisplay.TextColor3 = THEME.text_muted
+    else
+        if selectedTeamIndex < 1 or selectedTeamIndex > #teamList then selectedTeamIndex = 1 end
+        TeamNameDisplay.Text = teamList[selectedTeamIndex].Name; TeamNameDisplay.TextColor3 = THEME.accent_yellow
+    end
+end
+
+PrevTeamBtn.MouseButton1Click:Connect(function()
+    playClick()
+    if #teamList == 0 then return end
+    selectedTeamIndex = selectedTeamIndex - 1
+    if selectedTeamIndex < 1 then selectedTeamIndex = #teamList end
+    TeamNameDisplay.Text = teamList[selectedTeamIndex].Name
+    TeamNameDisplay.Position = UDim2.new(0, 68, 0, 0)
+    quickTween(TeamNameDisplay, {Position = UDim2.new(0, 78, 0, 0)}, 0.15)
+end)
+
+NextTeamBtn.MouseButton1Click:Connect(function()
+    playClick()
+    if #teamList == 0 then return end
+    selectedTeamIndex = selectedTeamIndex + 1
+    if selectedTeamIndex > #teamList then selectedTeamIndex = 1 end
+    TeamNameDisplay.Text = teamList[selectedTeamIndex].Name
+    TeamNameDisplay.Position = UDim2.new(0, 88, 0, 0)
+    quickTween(TeamNameDisplay, {Position = UDim2.new(0, 78, 0, 0)}, 0.15)
+end)
+
+local function getDistanceColor(distance, maxRange)
+    local ratio = math.clamp(distance / maxRange, 0, 1)
+    if ratio <= 0.33 then return THEME.nearby_green, "NEARBY"
+    elseif ratio <= 0.66 then return THEME.mid_yellow, "MID"
+    else return THEME.far_red, "FAR" end
+end
+
+local function createPlayerCard(player, distance)
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 48); card.BackgroundColor3 = THEME.bg_card; card.BorderSizePixel = 0
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+    local cs = Instance.new("UIStroke"); cs.Color = THEME.stroke_default; cs.Thickness = 1; cs.Parent = card
+
+    local ic = Instance.new("Frame")
+    ic.Size = UDim2.new(0, 32, 0, 32); ic.Position = UDim2.new(0, 8, 0.5, -16)
+    ic.BackgroundColor3 = THEME.accent_deep; ic.BackgroundTransparency = 0.6; ic.BorderSizePixel = 0; ic.Parent = card
+    Instance.new("UICorner", ic).CornerRadius = UDim.new(1, 0)
+    local it = Instance.new("TextLabel"); it.Size = UDim2.new(1,0,1,0); it.BackgroundTransparency = 1
+    it.Text = "👤"; it.TextSize = 16; it.Font = Enum.Font.GothamBold; it.Parent = ic
+
+    local nl = Instance.new("TextLabel")
+    nl.Size = UDim2.new(0,140,0,18); nl.Position = UDim2.new(0,48,0,6); nl.BackgroundTransparency = 1
+    nl.Text = player.Name; nl.TextColor3 = THEME.text_primary; nl.Font = Enum.Font.GothamBold
+    nl.TextSize = 11; nl.TextXAlignment = Enum.TextXAlignment.Left; nl.TextTruncate = Enum.TextTruncate.AtEnd; nl.Parent = card
+
+    local distColor, distLabel = getDistanceColor(distance, currentRange)
+    local dt = Instance.new("TextLabel")
+    dt.Size = UDim2.new(0,140,0,14); dt.Position = UDim2.new(0,48,0,26); dt.BackgroundTransparency = 1
+    dt.Text = string.format("%d studs", math.floor(distance)); dt.TextColor3 = THEME.text_muted
+    dt.Font = Enum.Font.Gotham; dt.TextSize = 9; dt.TextXAlignment = Enum.TextXAlignment.Left; dt.Parent = card
+
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(0,58,0,22); bg.Position = UDim2.new(1,-68,0.5,-11); bg.BackgroundColor3 = distColor
+    bg.BackgroundTransparency = 0.75; bg.BorderSizePixel = 0; bg.Parent = card
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 5)
+    local bs = Instance.new("UIStroke"); bs.Color = distColor; bs.Thickness = 1; bs.Transparency = 0.3; bs.Parent = bg
+    local bt = Instance.new("TextLabel"); bt.Size = UDim2.new(1,0,1,0); bt.BackgroundTransparency = 1
+    bt.Text = distLabel; bt.TextColor3 = distColor; bt.Font = Enum.Font.GothamBold; bt.TextSize = 9; bt.Parent = bg
+
+    return card
+end
+
+local function clearPlayerList()
+    for _, child in ipairs(PlayerListFrame:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
+end
+
+local function refreshPlayerDisplay()
+    clearPlayerList()
+    if not betaActivated then PlayersHeaderLabel.Text = "PLAYERS — Radar inactive"; return end
+    if selectedTeamIndex < 1 or selectedTeamIndex > #teamList then PlayersHeaderLabel.Text = "PLAYERS — No team selected"; return end
+
+    local selectedTeam = teamList[selectedTeamIndex]
+    local localChar = LocalPlayer.Character
+    local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
+    if not localRoot then PlayersHeaderLabel.Text = "PLAYERS — Waiting..."; return end
+
+    local pDist = {}
+    for _, player in ipairs(selectedTeam:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local char = player.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if root then
+                table.insert(pDist, {player = player, distance = (localRoot.Position - root.Position).Magnitude})
+            end
+        end
+    end
+
+    table.sort(pDist, function(a,b) return a.distance < b.distance end)
+    for _, data in ipairs(pDist) do createPlayerCard(data.player, data.distance).Parent = PlayerListFrame end
+
+    PlayersHeaderLabel.Text = string.format("PLAYERS — %s (%d found)", selectedTeam.Name, #pDist)
+end
+
+ActivateBtn.MouseButton1Click:Connect(function()
+    betaActivated = not betaActivated
+    playToggle()
+    if betaActivated then
+        ActivateBtn.Text = "⏹  Deactivate Radar"
+        quickTween(ActivateBtn, {BackgroundColor3 = Color3.fromRGB(50, 20, 10)}, 0.2)
+        ActivateBtn.TextColor3 = THEME.danger; actS.Color = THEME.danger
+        refreshPlayerDisplay()
+    else
+        ActivateBtn.Text = "🔍  Activate Radar"
+        quickTween(ActivateBtn, {BackgroundColor3 = Color3.fromRGB(60, 40, 10)}, 0.2)
+        ActivateBtn.TextColor3 = THEME.accent_yellow; actS.Color = THEME.accent_orange
+        clearPlayerList(); PlayersHeaderLabel.Text = "PLAYERS — Radar inactive"
+    end
+end)
+
+ActivateBtn.MouseEnter:Connect(function()
+    quickTween(ActivateBtn, {BackgroundColor3 = betaActivated and Color3.fromRGB(60,25,12) or Color3.fromRGB(70,48,12)}, 0.1)
+end)
+ActivateBtn.MouseLeave:Connect(function()
+    quickTween(ActivateBtn, {BackgroundColor3 = betaActivated and Color3.fromRGB(50,20,10) or Color3.fromRGB(60,40,10)}, 0.1)
+end)
+
+-- ══════════════════════════════════════════════════════════════
+--         COMBAT PAGE — Spear Trajectory Lock
+-- ══════════════════════════════════════════════════════════════
+
+-- Header
+local CombatHeader = Instance.new("TextLabel")
+CombatHeader.Size = UDim2.new(1, 0, 0, 24); CombatHeader.BackgroundTransparency = 1
+CombatHeader.Text = "SPEAR AIMLOCK"; CombatHeader.TextColor3 = THEME.combat_red
+CombatHeader.Font = Enum.Font.GothamBold; CombatHeader.TextSize = 10
+CombatHeader.TextXAlignment = Enum.TextXAlignment.Left; CombatHeader.Parent = CombatPage
+
+local CombatDiv = Instance.new("Frame")
+CombatDiv.Size = UDim2.new(1, 0, 0, 1); CombatDiv.BackgroundColor3 = THEME.stroke_default
+CombatDiv.BorderSizePixel = 0; CombatDiv.Parent = CombatPage
+
+-- Explanation card
+local ExplainCard = Instance.new("Frame")
+ExplainCard.Size = UDim2.new(1, 0, 0, 60); ExplainCard.BackgroundColor3 = THEME.combat_bg
+ExplainCard.BorderSizePixel = 0; ExplainCard.Parent = CombatPage
+Instance.new("UICorner", ExplainCard).CornerRadius = UDim.new(0, 9)
+local ecS = Instance.new("UIStroke"); ecS.Color = Color3.fromRGB(80, 30, 20); ecS.Thickness = 1; ecS.Parent = ExplainCard
+
+local ExplainText = Instance.new("TextLabel")
+ExplainText.Size = UDim2.new(1, -20, 1, -10); ExplainText.Position = UDim2.new(0, 10, 0, 5)
+ExplainText.BackgroundTransparency = 1
+ExplainText.Text = "⚔ Redirects TrajectoryVisual segments to lock onto the nearest player. The spear's crosshair follows the target so throws land accurately."
+ExplainText.TextColor3 = THEME.text_secondary; ExplainText.Font = Enum.Font.Gotham
+ExplainText.TextSize = 10; ExplainText.TextWrapped = true
+ExplainText.TextXAlignment = Enum.TextXAlignment.Left; ExplainText.TextYAlignment = Enum.TextYAlignment.Top
+ExplainText.Parent = ExplainCard
+
+-- Aimlock toggle card
+local AimlockCard = Instance.new("Frame")
+AimlockCard.Size = UDim2.new(1, 0, 0, 58); AimlockCard.BackgroundColor3 = THEME.bg_card
+AimlockCard.BorderSizePixel = 0; AimlockCard.Parent = CombatPage
+Instance.new("UICorner", AimlockCard).CornerRadius = UDim.new(0, 9)
+local alStroke = Instance.new("UIStroke"); alStroke.Color = THEME.stroke_default; alStroke.Thickness = 1; alStroke.Parent = AimlockCard
+
+-- Icon
+local AimlockIcon = Instance.new("Frame")
+AimlockIcon.Size = UDim2.new(0, 40, 0, 40); AimlockIcon.Position = UDim2.new(0, 10, 0.5, -20)
+AimlockIcon.BackgroundColor3 = THEME.combat_red; AimlockIcon.BackgroundTransparency = 0.7
+AimlockIcon.BorderSizePixel = 0; AimlockIcon.Parent = AimlockCard
+Instance.new("UICorner", AimlockIcon).CornerRadius = UDim.new(0, 9)
+
+local AimlockIconTxt = Instance.new("TextLabel")
+AimlockIconTxt.Size = UDim2.new(1,0,1,0); AimlockIconTxt.BackgroundTransparency = 1
+AimlockIconTxt.Text = "🎯"; AimlockIconTxt.TextSize = 22; AimlockIconTxt.Font = Enum.Font.GothamBold
+AimlockIconTxt.Parent = AimlockIcon
+
+local AimlockName = Instance.new("TextLabel")
+AimlockName.Size = UDim2.new(0, 160, 0, 20); AimlockName.Position = UDim2.new(0, 60, 0, 8)
+AimlockName.BackgroundTransparency = 1; AimlockName.Text = "Spear Aimlock"
+AimlockName.TextColor3 = THEME.text_primary; AimlockName.Font = Enum.Font.GothamBold
+AimlockName.TextSize = 13; AimlockName.TextXAlignment = Enum.TextXAlignment.Left; AimlockName.Parent = AimlockCard
+
+local AimlockStatus = Instance.new("TextLabel")
+AimlockStatus.Size = UDim2.new(0, 160, 0, 16); AimlockStatus.Position = UDim2.new(0, 60, 0, 30)
+AimlockStatus.BackgroundTransparency = 1; AimlockStatus.Text = "Status: OFF"
+AimlockStatus.TextColor3 = THEME.text_muted; AimlockStatus.Font = Enum.Font.Gotham
+AimlockStatus.TextSize = 10; AimlockStatus.TextXAlignment = Enum.TextXAlignment.Left; AimlockStatus.Parent = AimlockCard
+
+-- Toggle
+local ALToggleTrack = Instance.new("Frame")
+ALToggleTrack.Size = UDim2.new(0, 48, 0, 26); ALToggleTrack.Position = UDim2.new(1, -60, 0.5, -13)
+ALToggleTrack.BackgroundColor3 = THEME.toggle_off_bg; ALToggleTrack.BorderSizePixel = 0; ALToggleTrack.Parent = AimlockCard
+Instance.new("UICorner", ALToggleTrack).CornerRadius = UDim.new(1, 0)
+local alTS = Instance.new("UIStroke"); alTS.Color = THEME.stroke_default; alTS.Thickness = 1; alTS.Parent = ALToggleTrack
+
+local ALKnob = Instance.new("Frame")
+ALKnob.Size = UDim2.new(0, 20, 0, 20); ALKnob.Position = UDim2.new(0, 3, 0.5, -10)
+ALKnob.BackgroundColor3 = THEME.toggle_off_knob; ALKnob.BorderSizePixel = 0; ALKnob.Parent = ALToggleTrack
+Instance.new("UICorner", ALKnob).CornerRadius = UDim.new(1, 0)
+
+local ALClickBtn = Instance.new("TextButton")
+ALClickBtn.Size = UDim2.new(1, 0, 1, 0); ALClickBtn.BackgroundTransparency = 1
+ALClickBtn.Text = ""; ALClickBtn.ZIndex = 6; ALClickBtn.Parent = AimlockCard
+
+-- Target info card
+local TargetCard = Instance.new("Frame")
+TargetCard.Size = UDim2.new(1, 0, 0, 52); TargetCard.BackgroundColor3 = THEME.bg_card
+TargetCard.BorderSizePixel = 0; TargetCard.Parent = CombatPage
+Instance.new("UICorner", TargetCard).CornerRadius = UDim.new(0, 9)
+local tcS = Instance.new("UIStroke"); tcS.Color = THEME.stroke_default; tcS.Thickness = 1; tcS.Parent = TargetCard
+
+local TargetLabel = Instance.new("TextLabel")
+TargetLabel.Size = UDim2.new(0, 80, 0, 16); TargetLabel.Position = UDim2.new(0, 12, 0, 6)
+TargetLabel.BackgroundTransparency = 1; TargetLabel.Text = "TARGET"
+TargetLabel.TextColor3 = THEME.text_muted; TargetLabel.Font = Enum.Font.GothamBold
+TargetLabel.TextSize = 9; TargetLabel.TextXAlignment = Enum.TextXAlignment.Left; TargetLabel.Parent = TargetCard
+
+local TargetNameLabel = Instance.new("TextLabel")
+TargetNameLabel.Size = UDim2.new(1, -24, 0, 20); TargetNameLabel.Position = UDim2.new(0, 12, 0, 22)
+TargetNameLabel.BackgroundTransparency = 1; TargetNameLabel.Text = "— None —"
+TargetNameLabel.TextColor3 = THEME.text_secondary; TargetNameLabel.Font = Enum.Font.GothamBold
+TargetNameLabel.TextSize = 13; TargetNameLabel.TextXAlignment = Enum.TextXAlignment.Left
+TargetNameLabel.TextTruncate = Enum.TextTruncate.AtEnd; TargetNameLabel.Parent = TargetCard
+
+local TargetDistLabel = Instance.new("TextLabel")
+TargetDistLabel.Size = UDim2.new(0, 100, 0, 20); TargetDistLabel.Position = UDim2.new(1, -112, 0, 22)
+TargetDistLabel.BackgroundTransparency = 1; TargetDistLabel.Text = ""
+TargetDistLabel.TextColor3 = THEME.accent_orange; TargetDistLabel.Font = Enum.Font.GothamBold
+TargetDistLabel.TextSize = 11; TargetDistLabel.TextXAlignment = Enum.TextXAlignment.Right
+TargetDistLabel.Parent = TargetCard
+
+-- Combat divider
+local CombatDiv2 = Instance.new("Frame")
+CombatDiv2.Size = UDim2.new(1, 0, 0, 1); CombatDiv2.BackgroundColor3 = THEME.stroke_default
+CombatDiv2.BorderSizePixel = 0; CombatDiv2.Parent = CombatPage
+
+-- Info notes
+local CombatNote1 = Instance.new("TextLabel")
+CombatNote1.Size = UDim2.new(1, 0, 0, 16); CombatNote1.BackgroundTransparency = 1
+CombatNote1.Text = "• Locks TrajectoryVisual SegmentEnd parts to target"
+CombatNote1.TextColor3 = THEME.text_muted; CombatNote1.Font = Enum.Font.Gotham
+CombatNote1.TextSize = 9; CombatNote1.TextXAlignment = Enum.TextXAlignment.Left; CombatNote1.Parent = CombatPage
+
+local CombatNote2 = Instance.new("TextLabel")
+CombatNote2.Size = UDim2.new(1, 0, 0, 16); CombatNote2.BackgroundTransparency = 1
+CombatNote2.Text = "• Targets nearest player automatically"
+CombatNote2.TextColor3 = THEME.text_muted; CombatNote2.Font = Enum.Font.Gotham
+CombatNote2.TextSize = 9; CombatNote2.TextXAlignment = Enum.TextXAlignment.Left; CombatNote2.Parent = CombatPage
+
+local CombatNote3 = Instance.new("TextLabel")
+CombatNote3.Size = UDim2.new(1, 0, 0, 16); CombatNote3.BackgroundTransparency = 1
+CombatNote3.Text = "• Works by redirecting client-side trajectory visuals"
+CombatNote3.TextColor3 = THEME.text_muted; CombatNote3.Font = Enum.Font.Gotham
+CombatNote3.TextSize = 9; CombatNote3.TextXAlignment = Enum.TextXAlignment.Left; CombatNote3.Parent = CombatPage
+
+local CombatNote4 = Instance.new("TextLabel")
+CombatNote4.Size = UDim2.new(1, 0, 0, 16); CombatNote4.BackgroundTransparency = 1
+CombatNote4.Text = "• Equip spear and hold throw to see the lock"
+CombatNote4.TextColor3 = THEME.text_muted; CombatNote4.Font = Enum.Font.Gotham
+CombatNote4.TextSize = 9; CombatNote4.TextXAlignment = Enum.TextXAlignment.Left; CombatNote4.Parent = CombatPage
+
+-- ══════════════════════════════
+--  COMBAT AIMLOCK LOGIC
+-- ══════════════════════════════
+
+local aimlockEnabled = false
+local currentTarget = nil
+local aimlockConnection = nil
+
+local function getNearestPlayer()
+    local localChar = LocalPlayer.Character
+    local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return nil, math.huge end
+
+    local nearest = nil
+    local nearestDist = math.huge
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local char = player.Character
+            if char then
+                local humanoid = char:FindFirstChildOfClass("Humanoid")
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if root and humanoid and humanoid.Health > 0 then
+                    local dist = (localRoot.Position - root.Position).Magnitude
+                    if dist < nearestDist then
+                        nearestDist = dist
+                        nearest = player
+                    end
+                end
+            end
+        end
+    end
+
+    return nearest, nearestDist
+end
+
+local function redirectTrajectory(targetPos)
+    local trajFolder = workspace:FindFirstChild("TrajectoryVisual")
+    if not trajFolder then return end
+
+    for _, child in ipairs(trajFolder:GetChildren()) do
+        if child:IsA("BasePart") and child.Name == "SegmentEnd" then
+            child.CFrame = CFrame.new(targetPos)
+        end
+    end
+end
+
+local function startAimlock()
+    if aimlockConnection then aimlockConnection:Disconnect() end
+
+    aimlockConnection = RunService.RenderStepped:Connect(function()
+        if not aimlockEnabled then return end
+
+        local target, dist = getNearestPlayer()
+        currentTarget = target
+
+        if target then
+            local char = target.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if root then
+                -- Redirect trajectory to target's torso/root position
+                redirectTrajectory(root.Position)
+
+                TargetNameLabel.Text = target.Name
+                TargetNameLabel.TextColor3 = THEME.combat_red
+                TargetDistLabel.Text = string.format("%.0f studs", dist)
+                tcS.Color = THEME.combat_red
+                tcS.Transparency = 0.4
+            end
+        else
+            TargetNameLabel.Text = "— No target —"
+            TargetNameLabel.TextColor3 = THEME.text_secondary
+            TargetDistLabel.Text = ""
+            tcS.Color = THEME.stroke_default
+            tcS.Transparency = 0
+        end
+    end)
+end
+
+local function stopAimlock()
+    if aimlockConnection then
+        aimlockConnection:Disconnect()
+        aimlockConnection = nil
+    end
+    currentTarget = nil
+    TargetNameLabel.Text = "— None —"
+    TargetNameLabel.TextColor3 = THEME.text_secondary
+    TargetDistLabel.Text = ""
+    tcS.Color = THEME.stroke_default
+    tcS.Transparency = 0
+end
+
+ALClickBtn.MouseButton1Click:Connect(function()
+    aimlockEnabled = not aimlockEnabled
+    playToggle()
+
+    if aimlockEnabled then
+        quickTween(ALToggleTrack, {BackgroundColor3 = THEME.combat_red})
+        quickTween(ALKnob, {Position = UDim2.new(0, 25, 0.5, -10), BackgroundColor3 = Color3.fromRGB(255, 200, 80)})
+        quickTween(AimlockCard, {BackgroundColor3 = THEME.combat_bg})
+        AimlockStatus.Text = "Status: LOCKED"
+        AimlockStatus.TextColor3 = THEME.combat_red
+        alTS.Color = THEME.combat_red
+        alStroke.Color = THEME.combat_red
+        alStroke.Transparency = 0.4
+        startAimlock()
+    else
+        quickTween(ALToggleTrack, {BackgroundColor3 = THEME.toggle_off_bg})
+        quickTween(ALKnob, {Position = UDim2.new(0, 3, 0.5, -10), BackgroundColor3 = THEME.toggle_off_knob})
+        quickTween(AimlockCard, {BackgroundColor3 = THEME.bg_card})
+        AimlockStatus.Text = "Status: OFF"
+        AimlockStatus.TextColor3 = THEME.text_muted
+        alTS.Color = THEME.stroke_default
+        alStroke.Color = THEME.stroke_default
+        alStroke.Transparency = 0
+        stopAimlock()
+    end
+end)
+
+ALClickBtn.MouseEnter:Connect(function()
+    if not aimlockEnabled then quickTween(AimlockCard, {BackgroundColor3 = THEME.bg_card_hover}, 0.12) end
+end)
+ALClickBtn.MouseLeave:Connect(function()
+    if not aimlockEnabled then quickTween(AimlockCard, {BackgroundColor3 = THEME.bg_card}, 0.12) end
+end)
+
+-- ══════════════════════════════
+--  GLOBAL LOOPS (Beta scan)
+-- ══════════════════════════════
+
+local teamScanTick = 60
+local betaPlayerTick = 0
+
+local betaConnection = RunService.Heartbeat:Connect(function(dt)
+    teamScanTick = teamScanTick + dt
+    if teamScanTick >= 60 then teamScanTick = 0; refreshTeamList() end
+
+    if betaActivated and activeTab == "Beta" then
+        betaPlayerTick = betaPlayerTick + dt
+        if betaPlayerTick >= 3 then betaPlayerTick = 0; refreshPlayerDisplay() end
+    end
+end)
+
+-- Slider global input (needs to be after combat)
+UserInputService.InputChanged:Connect(function(input)
+    if sliderDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local relX = input.Position.X - SliderTrack.AbsolutePosition.X
+        updateSliderVisual(relX / SliderTrack.AbsoluteSize.X)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        sliderDragging = false
+    end
+end)
+
+refreshTeamList()
+
+-- ══════════════════════════════
+--  STATUS BAR
+-- ══════════════════════════════
+
+local StatusBar = Instance.new("Frame")
+StatusBar.Name = "StatusBar"; StatusBar.Size = UDim2.new(1, 0, 0, STATUSBAR_H)
+StatusBar.Position = UDim2.new(0, 0, 1, -STATUSBAR_H); StatusBar.BackgroundColor3 = Color3.fromRGB(10, 8, 5)
+StatusBar.BorderSizePixel = 0; StatusBar.ZIndex = 10; StatusBar.Parent = MainFrame
+Instance.new("UICorner", StatusBar).CornerRadius = UDim.new(0, 14)
+
+local StatusFix = Instance.new("Frame")
+StatusFix.Size = UDim2.new(1,0,0,14); StatusFix.Position = UDim2.new(0,0,0,0)
+StatusFix.BackgroundColor3 = Color3.fromRGB(10,8,5); StatusFix.BorderSizePixel = 0; StatusFix.ZIndex = 10; StatusFix.Parent = StatusBar
+
+local StatusText = Instance.new("TextLabel")
+StatusText.Size = UDim2.new(1,-20,1,0); StatusText.Position = UDim2.new(0,10,0,0)
+StatusText.BackgroundTransparency = 1; StatusText.Text = "● ACTIVE  —  Scan: 2.5s · Teams: 60s"
+StatusText.TextColor3 = THEME.accent_gold; StatusText.Font = Enum.Font.Gotham; StatusText.TextSize = 9
+StatusText.TextXAlignment = Enum.TextXAlignment.Left; StatusText.ZIndex = 11; StatusText.Parent = StatusBar
+
+local VersionLabel = Instance.new("TextLabel")
+VersionLabel.Size = UDim2.new(0,80,1,0); VersionLabel.Position = UDim2.new(1,-86,0,0)
+VersionLabel.BackgroundTransparency = 1; VersionLabel.Text = "v3.0.0 🥭"
+VersionLabel.TextColor3 = THEME.text_muted; VersionLabel.Font = Enum.Font.Gotham; VersionLabel.TextSize = 9
+VersionLabel.TextXAlignment = Enum.TextXAlignment.Right; VersionLabel.ZIndex = 11; VersionLabel.Parent = StatusBar
+
+-- ══════════════════════════════
+--  DRAG
+-- ══════════════════════════════
+
+local dragging, dragStart, startPos
+
+TopBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = input.Position; startPos = MainFrame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+-- ══════════════════════════════
+--  CLOSE / MINIMIZE
+-- ══════════════════════════════
+
+local minimized = false
+local FULL_SIZE = UDim2.new(0, FULL_W, 0, FULL_H)
+local MIN_SIZE  = UDim2.new(0, FULL_W, 0, TOPBAR_H + ACCENT_H + TABBAR_H + INDICATOR_H)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    playClick()
+    stopAimlock()
+    quickTween(MainFrame, {
+        Size = UDim2.new(0,0,0,0),
+        Position = UDim2.new(MainFrame.Position.X.Scale, MainFrame.Position.X.Offset + FULL_W/2,
+                             MainFrame.Position.Y.Scale, MainFrame.Position.Y.Offset + FULL_H/2)
+    }, 0.25)
+    task.delay(0.3, function()
+        ScreenGui:Destroy()
+        if scanConnection then scanConnection:Disconnect() end
+        if betaConnection then betaConnection:Disconnect() end
+    end)
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    playClick()
+    if not minimized then
+        minimized = true; quickTween(MainFrame, {Size = MIN_SIZE}, 0.25); MinBtn.Text = "□"
+    else
+        minimized = false; quickTween(MainFrame, {Size = FULL_SIZE}, 0.25); MinBtn.Text = "─"
+    end
+end)
+
+CloseBtn.MouseEnter:Connect(function() quickTween(CloseBtn, {BackgroundTransparency = 0.1}, 0.1) end)
+CloseBtn.MouseLeave:Connect(function() quickTween(CloseBtn, {BackgroundTransparency = 0.35}, 0.1) end)
+MinBtn.MouseEnter:Connect(function() quickTween(MinBtn, {BackgroundTransparency = 0.1}, 0.1) end)
+MinBtn.MouseLeave:Connect(function() quickTween(MinBtn, {BackgroundTransparency = 0.3}, 0.1) end)
+
+-- ══════════════════════════════
+--  OPEN ANIMATION
+-- ══════════════════════════════
+
+MainFrame.Size = UDim2.new(0, 0, 0, 0)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+
+TweenService:Create(MainFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+    Size     = FULL_SIZE,
+    Position = UDim2.new(0.5, -FULL_W/2, 0.5, -FULL_H/2)
+}):Play()
+
+print("🥭 Moon CIV Script v3.0.0 loaded — Xray + Beta + Combat!")
